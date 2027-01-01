@@ -40,7 +40,7 @@ header button[aria-pressed=true]{background:#fff;color:#10243e}
 .d a,footer a{color:var(--link)}
 .lk{display:flex;flex-wrap:wrap;gap:4px 16px}.lk a{display:inline-flex;align-items:center;min-height:44px}
 summary{min-height:44px;display:flex;align-items:center;font-weight:700;color:var(--link);cursor:pointer}
-.ch{display:flex;flex-wrap:wrap;gap:4px 14px}.ch label,.li label{display:flex;align-items:center;gap:8px;min-height:44px}
+.ch{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:0 12px;margin-top:6px}.ch label,.li label{display:flex;align-items:center;gap:8px;min-height:44px}
 input[type=checkbox]{width:22px;height:22px;flex:none;accent-color:#1557b0}
 .ctl{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin:12px 0}
 .ctl select,.ctl input,textarea{width:100%;min-height:44px;font-size:16px;border:1px solid var(--sub);border-radius:8px;background:var(--bg);padding:0 10px}
@@ -65,9 +65,13 @@ footer{font-size:13px;color:var(--sub);padding:24px 0 48px}
 <div id="msg"></div><div id="list"></div>
 <h2>遠征先を見る</h2><p class="note">順位には入りません。選んだ日の天気だけ表示します。</p>
 <div id="far"></div><div id="farout"></div>
-<details><summary>未踏に出すリストを選ぶ</summary><div class="ch" id="ls"></div></details>
+<p class="note" id="lsNow"></p><button class="q" id="lsGo" type="button">使うリストを選ぶ</button>
 </div>
 <div id="Z" hidden>
+<details id="lb"><summary id="lsum"></summary>
+<p class="note">使わないリストは、未踏の山・達成状況・山の一覧から消えます。付けたチェックは残るので、あとで戻せます。</p>
+<button class="q" id="lsAll" type="button">すべて選ぶ</button> <button class="q" id="lsNone" type="button">すべて外す</button>
+<div class="ch" id="ls"></div></details>
 <div id="prog"></div>
 <details id="io"><summary>記録の読み込み・書き出し</summary>
 <p class="note">記録はこの端末の中だけに保存され、外には送られません。機種変更の前に書き出してください。</p>
@@ -94,9 +98,10 @@ const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch{retur
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}};
 let rec=load(K,{done:[],skip:[],lists:null});
 let done=new Set(rec.done||[]),skip=new Set(rec.skip||[]),lists=new Set(rec.lists||Object.keys(LN));
-/* 後から増えたリストは、はじめは「出す」にする */
-const known=rec.known||['百','二百','新百','百高','関東','群馬','栃木','山梨','富嶽'];Object.keys(LN).forEach(k=>{if(!known.includes(k))lists.add(k)});
-const persist=()=>save(K,{app:'yama-tenki',v:1,done:[...done],skip:[...skip],lists:[...lists],known:Object.keys(LN)});
+/* 後から増えたリストは、全部使っている人だけ自動で加える */
+const known=rec.known||['百','二百','新百','百高','関東','群馬','栃木','山梨','富嶽'];if(rec.lists&&known.every(k=>lists.has(k)))Object.keys(LN).forEach(k=>lists.add(k));
+let chosen=!!rec.lists;const ready=()=>done.size>0||chosen,use=()=>Object.keys(LN).filter(k=>lists.has(k)),tags=m=>m.t.filter(t=>lists.has(t)).map(t=>LN[t]).join('・');
+const persist=()=>(chosen=true,save(K,{app:'yama-tenki',v:1,done:[...done],skip:[...skip],lists:[...lists],known:Object.keys(LN)}));
 /* ---- 日付（日本時間） ---- */
 const jst=()=>{const p=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());return p};
 const U=s=>{const[a,b,c]=s.split('-').map(Number);return Date.UTC(a,b-1,c)};
@@ -175,7 +180,7 @@ const day=(set,pt,date)=>{
  const tier=P<.5&&wet<=1?0:P<4?1:2,score=C+share*30+P*8,mark=tier===2?'×':tier===1?'△':score<40?'◎':score<75?'○':'△';
  return{s,P,snow,rain,L,pos,W,cf,ms:ms.map(([n,z])=>[n,Math.round(z.P*10)/10,Math.round(z.C??0)]),best,text,tier,score,mark,prev,rise,src,lead,sun:sun(date,la,lo)}};
 /* ---- 状態 ---- */
-let period=weekend(),mode='wk',sel=0,open=null,DB=null,far='',farDB={},busy=0;
+let Z=false,period=weekend(),mode='wk',sel=0,open=null,DB=null,far='',farDB={},busy=0;
 const range=()=>Array.from({length:diff(period[1],period[0])+1},(_,i)=>add(period[0],i));
 const fetchSet=async(pts,need)=>{
  const nd=Math.min(15,Math.max(8,need+1)),errs=[];
@@ -215,7 +220,7 @@ const detail=(v,pt,isFar)=>{const T=isFar?[]:todo(pt[0]);
  ${li('予報の一致度',v.cf+'<br><small style="font-weight:400">'+v.ms.map(z=>`${z[0]} 降水${z[1]}mm・雲${z[2]}%`).join('<br>')+'</small>')}
  ${li('日の出・日の入り',v.sun.join(' ／ '))}
  ${li('計算した地点',`${pt[1]} ${f(pt[4])}m（${v.src}）`)}
- ${isFar?'':li('未踏の山',!done.size?'登頂記録を読み込むと表示します':T.length?T.map(m=>`${esc(m.n)}<small style="font-weight:400">（${m.e?f(m.e)+'m・':''}${m.t.map(t=>LN[t]).join('・')}${rel(m,v)}）</small>`).join('<br>'):'なし')}
+ ${isFar?'':li('未踏の山',!ready()?'使うリストか登頂記録を設定すると表示します':!lists.size?'使うリストが選ばれていません':T.length?T.map(m=>`${esc(m.n)}<small style="font-weight:400">（${m.e?f(m.e)+'m・':''}${tags(m)}${rel(m,v)}）</small>`).join('<br>'):'なし')}
  <div class="lk"><a href="https://www.jma.go.jp/bosai/warning/" target="_blank" rel="noopener">気象庁の警報</a><a href="https://www.windy.com/?${pt[2]},${pt[3]},10" target="_blank" rel="noopener">Windyで見る</a>${v.snow>=.1||[12,1,2,3,4].includes(+today.slice(5,7))?'<a href="https://www.nadare.jp/" target="_blank" rel="noopener">雪崩情報</a>':''}</div></div>`};
 const head=(v)=>`<div class="t">${v.text}</div>${v.W.map(w=>`<span class="v">${w}</span>`).join('')}`;
 const btn=(id,html,on)=>`<button type="button" data-${id} aria-pressed="${on}">${html}</button>`;
@@ -227,7 +232,7 @@ const nav=()=>{const r=range(),b=nextBreak(today),wk=weekend();
 const rank=(o,d)=>D.R.map(p=>({p,v:o[p[0]]?.[d]})).filter(z=>z.v).sort((a,b)=>a.v.tier-b.v.tier||a.v.score-b.v.score);
 const stay=(o,r)=>D.R.map(p=>{let b=null;for(let i=0;i+1<r.length;i++){const a=o[p[0]]?.[r[i]],c=o[p[0]]?.[r[i+1]];if(!a||!c)continue;const z={p,ds:[r[i],r[i+1]],vs:[a,c],tier:Math.max(a.tier,c.tier),score:(a.score+c.score)/2};if(!b||z.tier<b.tier||z.tier===b.tier&&z.score<b.score)b=z}return b}).filter(Boolean).sort((a,b)=>a.tier-b.tier||a.score-b.score);
 const mk={'◎':0,'○':1,'△':2,'×':3};
-const card=(i,p,mark,body,det)=>{const o=open===p[0],n=done.size?todo(p[0]).length:0;return`<section class="a${o?' open':''}"><button class="h" type="button" data-a="${p[0]}" aria-expanded="${o}"><span class="k">${i}</span><span class="n">${p[0]}</span><span class="b">${n?'未踏 '+n:''}</span><span class="m">${mark}</span><span class="o">${o?'閉じる':'詳細'}</span></button>${body}${o?det():''}</section>`};
+const card=(i,p,mark,body,det)=>{const o=open===p[0],n=ready()?todo(p[0]).length:0;return`<section class="a${o?' open':''}"><button class="h" type="button" data-a="${p[0]}" aria-expanded="${o}"><span class="k">${i}</span><span class="n">${p[0]}</span><span class="b">${n?'未踏 '+n:''}</span><span class="m">${mark}</span><span class="o">${o?'閉じる':'詳細'}</span></button>${body}${o?det():''}</section>`};
 const render=wait=>{nav();const r=range(),lead=diff(period[0],today);
  if(lead>14){$('st').textContent='';$('list').innerHTML='';$('farout').innerHTML='';$('msg').innerHTML=`<div class="box"><p><b>まだ予報がありません</b></p><p>${md(period[0])}の傾向は${md(add(period[0],-14))}ごろ、時間ごとの詳細は${md(add(period[0],-3))}ごろから見られます。</p></div>`;return}
  if(!DB){$('list').innerHTML='';return}
@@ -235,9 +240,10 @@ const render=wait=>{nav();const r=range(),lead=diff(period[0],today);
  if(!wait)$('st').innerHTML=`${t.getMonth()+1}/${t.getDate()} ${t.getHours()}:${pad(t.getMinutes())} に取得　<button class="q" type="button" id="rf">更新</button>`;if($('rf'))$('rf').onclick=()=>ensure(true);
  let m=ld>=8?'<div class="box">8日以上先は傾向だけの参考です。日が近づいたら見直してください。</div>':ld>=4?'<div class="box">4日以上先は大まかな予報です。時間や雲の高さは変わりやすくなります。</div>':'';
  if(DB.errs?.length)m+=`<div class="box">一部の予報を取得できませんでした（${esc(DB.errs.join(' ／ '))}）。残りの予報で計算しています。</div>`;
- if(!done.size)m+='<div class="box">「登頂記録」から記録を読み込むと、山域ごとに未踏の山が出ます。</div>';
+ if(!ready())m+='<div class="box"><p><b>はじめての方へ</b></p><p>使うリスト（百名山など）を選ぶと、山域ごとに未踏の山が出ます。登った山は「登頂記録」でチェックします。天気だけならそのまま使えます。</p><button class="p" type="button" id="first">使うリストを選ぶ</button></div>';
  if(r.length>2)m+=`<div class="box"><p><b>日ごとに良い山域</b></p>${r.map(d=>{const k=rank(DB.o,d).slice(0,3);return`<p>${lab(d)}　${k.length?k.map(z=>z.v.mark+z.p[0]).join('、'):'予報なし'}</p>`}).join('')}</div>`;
- $('msg').innerHTML=m;
+ $('msg').innerHTML=m;if($('first'))$('first').onclick=toLists;
+ $('lsNow').textContent='未踏に出しているリスト：'+(use().map(k=>LN[k]).join('、')||'なし');
  if(sel==='s'){const S=stay(DB.o,r);$('list').innerHTML=S.map((z,i)=>card(i+1,z.p,z.vs.map(v=>v.mark).sort((a,b)=>mk[b]-mk[a])[0],z.vs.map((v,j)=>`<div class="note" style="margin:6px 0 2px"><b>${lab(z.ds[j])}　${v.mark}</b></div>${head(v)}${block(v,z.p)}`).join(''),()=>z.vs.map((v,j)=>`<h3>${lab(z.ds[j])}</h3>`+detail(v,z.p)).join(''))).join('')||'<p>この期間の予報はまだありません。</p>'}
  else $('list').innerHTML=rank(DB.o,dt).map((z,i)=>card(i+1,z.p,z.v.mark,head(z.v)+block(z.v,z.p),()=>detail(z.v,z.p))).join('')||'<p>この日の予報はまだありません。</p>';
  document.querySelectorAll('[data-a]').forEach(e=>e.onclick=()=>{open=open===e.dataset.a?null:e.dataset.a;const y=e.getBoundingClientRect().top,a=e.dataset.a;render();const n=document.querySelector(`[data-a="${a}"]`);scrollBy(0,n.getBoundingClientRect().top-y);n.focus({preventScroll:true})});
@@ -249,22 +255,25 @@ const drawFar=async()=>{const p=D.F.find(x=>x[0]===far),o=$('farout');if(!p){o.i
 const farBtns=()=>{$('far').innerHTML=[...new Set(D.F.map(p=>p[5]))].map(a=>`<h3>${a}</h3><div class="fb">${D.F.filter(p=>p[5]===a).map(p=>`<button type="button" data-f="${p[0]}" aria-pressed="${far===p[0]}">${p[0]}<small>${p[6]}｜${p[1]} ${f(p[4])}m</small></button>`).join('')}</div>`).join('');
  document.querySelectorAll('[data-f]').forEach(e=>e.onclick=()=>{const k=e.dataset.f;far=far===k?'':k;farBtns();const go=()=>$('farout').scrollIntoView({block:'start'});const w=drawFar();if(far){go();w.then(()=>{if(far===k)go()})}else document.querySelector(`[data-f="${k}"]`).focus()})};
 farBtns();
-$('ls').innerHTML=Object.entries(LN).map(([k,v])=>`<label><input type="checkbox" autocomplete="off" value="${k}" ${lists.has(k)?'checked':''}>${v}</label>`).join('');
-$('ls').onchange=e=>{e.target.checked?lists.add(e.target.value):lists.delete(e.target.value);persist();render()};
+const drawLs=()=>{$('lsum').textContent=`使うリストを選ぶ（${lists.size} / ${Object.keys(LN).length}）`;$('ls').innerHTML=Object.entries(LN).map(([k,v])=>`<label><input type="checkbox" autocomplete="off" value="${k}" ${lists.has(k)?'checked':''}>${v}</label>`).join('')};
+const setLs=()=>{persist();$('lsum').textContent=`使うリストを選ぶ（${lists.size} / ${Object.keys(LN).length}）`;const v=$('fl').value;fillFl();$('fl').value=lists.has(v)?v:'';climb()};
+$('ls').onchange=e=>{e.target.checked?lists.add(e.target.value):lists.delete(e.target.value);setLs()};
+$('lsAll').onclick=()=>{lists=new Set(Object.keys(LN));drawLs();setLs()};$('lsNone').onclick=()=>{lists=new Set();drawLs();setLs()};
+const toLists=()=>{if(!Z)$('tab').click();$('lb').open=true;$('io').open=false;scrollTo(0,0)};$('lsGo').onclick=toLists;
 $('go').onclick=()=>{let a=$('d1').value,b=$('d2').value||a;if(!a)return;if(b<a)[a,b]=[b,a];if(a<today)a=today;if(b<a)b=a;if(diff(b,a)>9)b=add(a,9);$('d1').value=a;$('d2').value=b;period=[a,b];sel=0;open=null;ensure()};
 /* ---- 登頂記録 ---- */
-$('fl').innerHTML='<option value="">全リスト</option>'+Object.entries(LN).map(([k,v])=>`<option value="${k}">${v}</option>`).join('');
-const climb=()=>{$('prog').innerHTML='<h2>達成状況</h2>'+Object.entries(LN).map(([k,v])=>{const a=M.filter(m=>m.t.includes(k)),d=a.filter(m=>done.has(m.n)).length;return`<div class="pg"><span>${v}</span><i><u style="width:${d/a.length*100}%"></u></i><b>${d} / ${a.length}</b></div>`}).join('');
- const q=$('q').value.trim(),l=$('fl').value,s=$('fs').value,stt=m=>done.has(m.n)?'1':skip.has(m.n)?'2':'0',a=M.filter(m=>(!q||m.n.includes(q))&&(!l||m.t.includes(l))&&(!s||stt(m)===s));
+const fillFl=()=>{$('fl').innerHTML='<option value="">使うリストすべて</option>'+use().map(k=>`<option value="${k}">${LN[k]}</option>`).join('')};fillFl();drawLs();
+const climb=()=>{$('prog').innerHTML='<h2>達成状況</h2>'+(lists.size?'':'<p>使うリストが選ばれていません。</p>')+use().map(k=>{const v=LN[k],a=M.filter(m=>m.t.includes(k)),d=a.filter(m=>done.has(m.n)).length;return`<div class="pg"><span>${v}</span><i><u style="width:${d/a.length*100}%"></u></i><b>${d} / ${a.length}</b></div>`}).join('');
+ const q=$('q').value.trim(),l=$('fl').value,s=$('fs').value,stt=m=>done.has(m.n)?'1':skip.has(m.n)?'2':'0',a=M.filter(m=>m.t.some(t=>lists.has(t))&&(!q||m.n.includes(q))&&(!l||m.t.includes(l))&&(!s||stt(m)===s));
  $('cnt').textContent=a.length+'座';const by={};a.forEach(m=>(by[m.g]??=[]).push(m));
- $('ml').innerHTML=[...D.R.map(p=>p[0]),'遠征'].filter(g=>by[g]).map(g=>`<h3><span>${g}</span><span>${by[g].length}座</span></h3>`+by[g].sort((x,y)=>y.e-x.e).map(m=>`<div class="li"><label><input type="checkbox" data-c="${esc(m.n)}" ${done.has(m.n)?'checked':''}><span>${esc(m.n)}<small>${m.e?f(m.e)+'m　':''}${m.t.map(t=>LN[t]).join('・')}</small></span></label><label><input type="checkbox" data-s="${esc(m.n)}" ${skip.has(m.n)?'checked':''}>提案しない</label></div>`).join('')).join('')};
+ $('ml').innerHTML=[...D.R.map(p=>p[0]),'遠征'].filter(g=>by[g]).map(g=>`<h3><span>${g}</span><span>${by[g].length}座</span></h3>`+by[g].sort((x,y)=>y.e-x.e).map(m=>`<div class="li"><label><input type="checkbox" data-c="${esc(m.n)}" ${done.has(m.n)?'checked':''}><span>${esc(m.n)}<small>${m.e?f(m.e)+'m　':''}${tags(m)}</small></span></label><label><input type="checkbox" data-s="${esc(m.n)}" ${skip.has(m.n)?'checked':''}>提案しない</label></div>`).join('')).join('')};
 $('ml').onchange=e=>{const c=e.target.dataset.c,s=e.target.dataset.s,x=c?done:skip,n=c||s;if(!n)return;e.target.checked?x.add(n):x.delete(n);if(!persist())$('cnt').textContent='この端末に保存できませんでした。プライベートブラウズを解除してください。'};
 ['q','fl','fs'].forEach(i=>$(i).addEventListener(i==='q'?'input':'change',climb));
 const imp=t=>{try{const j=JSON.parse(t.trim());if(j.app!=='yama-tenki'||!Array.isArray(j.done))throw 0;const a=j.done.filter(n=>names.has(n));done=new Set(a);skip=new Set((j.skip||[]).filter(n=>names.has(n)));const ok=persist(),miss=j.done.length-a.length;$('ioMsg').textContent=(ok?`登頂済み${a.length}座を読み込みました。`:'読み込みましたが、この端末に保存できませんでした。')+(miss?`リストにない${miss}座は除きました。`:'');climb()}catch{$('ioMsg').textContent='読み込めませんでした。山域の天気の記録ファイルか確認してください。今の記録は変わっていません。'}};
 $('fi').onchange=async e=>{const x=e.target.files[0];if(x)imp(await x.text());e.target.value=''};
 $('im').onclick=()=>imp($('ta').value);
 $('ex').onclick=async()=>{const t=JSON.stringify({app:'yama-tenki',v:1,done:[...done],skip:[...skip]});$('ta').value=t;try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'application/json'}));a.download='yama-tenki-kiroku.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3)}catch{}try{await navigator.clipboard.writeText(t);$('ioMsg').textContent='書き出しました。文字もコピーしたので、メモに貼って保存できます。'}catch{$('ioMsg').textContent='書き出しました。上の文字をコピーして保存することもできます。'}};
-let Z=false;$('tab').onclick=()=>{Z=!Z;$('W').hidden=Z;$('Z').hidden=!Z;$('nav').hidden=Z;$('tab').textContent=Z?'天気に戻る':'登頂記録';$('ttl').textContent=Z?'登頂記録':'晴れる山域';scrollTo(0,0);if(Z){$('io').open=!done.size;climb()}else render()};
+$('tab').onclick=()=>{Z=!Z;$('W').hidden=Z;$('Z').hidden=!Z;$('nav').hidden=Z;$('tab').textContent=Z?'天気に戻る':'登頂記録';$('ttl').textContent=Z?'登頂記録':'晴れる山域';scrollTo(0,0);if(Z){$('io').open=false;$('lb').open=!chosen;climb()}else render()};
 window.__t={chill,holidays,nextBreak,layers,sun,weekend};
 nav();ensure();
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(jst()!==today)location.reload();else if(DB&&Date.now()-DB.at>36e5)ensure()}});
